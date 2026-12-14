@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {createDayIndex,serviceOrigin} from '../ice-physics.mjs';
+import {journeyProfile,clock} from '../ice-profile.mjs';
+const date='2026-12-14',origin=serviceOrigin(date);
+const trip={id:'fixture',number:'ICE 50',days:[date],stops:[[1,'a',86300,86300,'0','0'],[2,'b',86320,86400,'0','0'],[3,'c',86420,86420,'1','1'],[4,'d',86440,86440,'0','0']]};
+const t={trips:[trip],stops:{a:{name:'A',lon:10,lat:50},b:{name:'B',lon:10.01,lat:50},c:{name:'C',lon:10.02,lat:50},d:{name:'D',lon:10.03,lat:50}}};
+const leg={geometry:[[10,50],[10.01,50]],length_m:100};
+const routes={lookup:{a:{b:'ab'},b:{c:'bc'},c:{d:'cd'}},legs:{ab:leg,bc:leg,cd:leg}};
+const p={duration_s:20,length_m:100,quality:'estimated_limits',knots:[[0,0,0],[10,50,10],[20,100,0]]};
+const motion={profiles:{ab:{20:p},bc:{20:p},cd:{20:p}}};
+const e=createDayIndex(t,routes,motion,[date]).entries[0];
+const at=(s,m=motion)=>journeyProfile(e,origin+s*1000,t,routes,m);
+assert.equal(at(86330).state,'station');assert.equal(at(86330).currentIndex,1);assert.equal(at(86330).nextIndex,3);
+assert.equal(at(86330).speedKmh,0);assert.equal(at(86330).number,null);
+assert.equal(at(86405).state,'moving');assert.equal(at(86405).nextIndex,3);
+assert.equal(at(86405).stops[2].technical,true);assert.equal(at(86405).stops[0].state,'passed');
+assert.equal(at(86405,{profiles:{}}).state,'unavailable');assert.equal(at(86405,{profiles:{}}).speedKmh,null);
+assert.equal(at(86441).state,'finished');assert.equal(at(86441).progress,1);
+assert.equal(at(86299).state,'upcoming');assert.equal(at(86299).progress,0);
+assert.equal(clock(origin+86420*1000,date),'00:00 +1 T.');
+trip.number='ICE 1652';trip.number_source='trip_short_name';assert.equal(at(86405).number,'ICE 1652');
+assert.equal(journeyProfile(undefined,origin,t,routes,motion),null);
+const read=f=>JSON.parse(fs.readFileSync(f,'utf8'));
+const tt=read('ice-timetable.json'),rr=read('ice-route-legs.json'),mm=read('ice-motion.json'),status=read('ice-motion-status.json');
+const idx=createDayIndex(tt,rr,mm,[status.today]);let checked=0;
+for(const entry of idx.entries){
+ const mid=(entry.start+entry.end)/2;
+ const q=journeyProfile(entry,mid,tt,rr,mm);
+ assert.equal(q.stops.length,entry.trip.stops.length);
+ assert(q.stops.every(x=>typeof x.name==='string'&&x.name.length&&x.arrival<=x.departure));
+ assert(q.progress>=0&&q.progress<=1);
+ assert(q.speedKmh===null||q.speedKmh>=0&&q.speedKmh<=300.01);
+ if(q.number)assert.equal(entry.trip.number_source,'trip_short_name');
+ checked++;
+}
+assert(checked>=100);
+console.log('Journey profile tests passed: dwell, technical stops, next passenger stop, midnight, missing route, number provenance; actual daily journeys checked:',checked);
