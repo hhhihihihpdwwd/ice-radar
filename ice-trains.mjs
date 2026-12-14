@@ -1,5 +1,5 @@
 // ICE Radar 0.7 — one WebGL symbol layer, background position calculations.
-import {createDayIndex} from './ice-physics.mjs';
+import {createDayIndex,attachNumbers} from './ice-physics.mjs';
 import {journeyProfile,createProfilePanel} from './ice-profile.mjs';
 const dateFormat=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit'});
 const hourFormat=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Berlin',hour:'2-digit',hourCycle:'h23'});
@@ -18,7 +18,7 @@ export function frame(index,now){
   return {active,positions};
 }
 export function featureCollection(positions){
-  return {type:'FeatureCollection',features:positions.map(p=>({type:'Feature',id:p.id,geometry:{type:'Point',coordinates:[p.lon,p.lat]},properties:{id:p.id,number:p.numberSource==='trip_short_name'&&p.number?p.number:'',bearing:p.bearing??0,state:p.state,quality:p.quality,speed:Math.round(p.speedKmh),sprite:p.state==='station'?'minimal-stop':'minimal-moving'}}))};
+  return {type:'FeatureCollection',features:positions.map(p=>({type:'Feature',id:p.id,geometry:{type:'Point',coordinates:[p.lon,p.lat]},properties:{id:p.id,number:['trip_short_name','swiss_gtfs'].includes(p.numberSource)&&p.number?p.number:'',bearing:p.bearing??0,state:p.state,quality:p.quality,speed:Math.round(p.speedKmh),sprite:p.state==='station'?'minimal-stop':'minimal-moving'}}))};
 }
 // Crisp 2D radar symbol: circle with a small north-facing directional tip.
 export function minimalSprite(stopped=false){
@@ -50,6 +50,7 @@ if(workerContext){
       const t=parse(tb),r=parse(rb),m=parse(mb),s=parse(sb);
       if(t.schema_version!==1||r.schema_version!==1||m.schema_version!==1||s.sha256!==mh||s.timetable_sha256!==th||s.routes_sha256!==rh||r.timetable_sha256!==th||m.timetable_sha256!==th||m.routes_sha256!==rh)throw Error('Inkonsistenter Fahrplan-Datenstand');
       if(!t.trips.length||!Object.keys(m.profiles).length)throw Error('Leere Simulation');
+      try{const [nb,ns]=await Promise.all([get('ice-numbers.json'),get('ice-number-status.json')]);const n=parse(nb),v=parse(ns);if(n.timetable_sha256===th&&v.timetable_sha256===th&&v.sha256===await hash(nb))attachNumbers(t,n);else console.warn('Number snapshot does not match timetable');}catch(e){console.warn('Number enrichment unavailable:',e);}
       timetable=t;routes=r;motion=m;status=s;index=null;indexDay=null;
     })();
     try{await loading;}finally{loading=null;}
