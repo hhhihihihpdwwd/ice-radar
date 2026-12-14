@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 """Build a lightweight ICE-only map from OSM train route relations."""
 import collections
+import csv
+import io
+import re
+import tempfile
+import zipfile
+import shutil
 import json
 import math
 import pathlib
@@ -106,8 +112,87 @@ def build(elements):
         raise ValueError("Too few merged ICE corridors")
     return {"type":"FeatureCollection","features":features}
 
+
+ICE_PATTERN = re.compile(r"(?<![A-Z0-9])ICE(?=\s|\d|[-;/]|$)", re.I)
+def is_ice(value):
+    return bool(ICE_PATTERN.search(value or ""))
+
+def gtfs_rows(archive, name):
+    path=next((x for x in archive.namelist() if x.rsplit("/",1)[-1]==name),None)
+    if path is None:
+        raise ValueError(f"Missing {name}")
+    with archive.open(path) as file:
+        yield from csv.DictReader(io.TextIOWrapper(file,encoding="utf-8-sig",newline=""))
+
+def build_gtfs():
+    url="https://proxy.busone.app/deutschebahn/gtfs.zip"
+    req=urllib.request.Request(url,headers={
+        "User-Agent":"ICE-Radar/0.3 (https://github.com/hhhihihihpdwwd/ice-radar)",
+        "X-BusOne-Client":"ICE Radar; https://github.com/hhhihihihpdwwd/ice-radar/issues",
+        "X-BusOne-Use":"personal"
+    })
+    with tempfile.TemporaryFile() as temp:
+        with urllib.request.urlopen(req,timeout=100) as response:
+            shutil.copyfileobj(response,temp)
+        temp.seek(0)
+        with zipfile.ZipFile(temp) as archive:
+            route_ids={r["route_id"] for r in gtfs_rows(archive,"routes.txt")
+                       if is_ice(r.get("route_short_name")) or re.match(r"^ICE(?:\s|\d|$)",r.get("route_long_name",""),re.I)}
+            shape_ids={t["shape_id"] for t in gtfs_rows(archive,"trips.txt")
+                       if t.get("shape_id") and (t.get("route_id") in route_ids or is_ice(t.get("trip_short_name")))}
+            if len(shape_ids)<10:
+                raise ValueError(f"Only {len(shape_ids)} explicitly ICE-tagged shapes")
+            print(f"GTFS: {len(route_ids)} ICE routes, {len(shape_ids)} ICE shapes",flush=True)
+            points=collections.defaultdict(list)
+            for row in gtfs_rows(archive,"shapes.txt"):
+                key=row.get("shape_id")
+                if key not in shape_ids: continue
+                x,y=round(float(row["shape_pt_lon"]),5),round(float(row["shape_pt_lat"]),5)
+                points[key].append((int(row["shape_pt_sequence"]),x,y))
+    # Deduplicate all shared segments, then join them into lightweight lines.
+    edges=set()
+    for rows in points.values():
+        coords=[(x,y) for _,x,y in sorted(rows)]
+        for a,b in zip(coords,coords[1:]):
+            if a!=b: edges.add((min(a,b),max(a,b)))
+    if len(edges)<1000: raise ValueError("Incomplete GTFS ICE geometry")
+    print(f"GTFS: {len(edges):,} unique ICE segments",flush=True)
+    adj=collections.defaultdict(set)
+    for a,b in edges:
+        adj[a].add(b)
+        adj[b].add(a)
+    used=set()
+    features=[]
+    def walk(a,b):
+        path=[a,b]
+        used.add((min(a,b),max(a,b)))
+        while len(adj[b])==2:
+            c=next((p for p in adj[b] if p!=a),None)
+            if c is None or (min(b,c),max(b,c)) in used: break
+            used.add((min(b,c),max(b,c)))
+            path.append(c)
+            a,b=b,c
+        path=simplify(path,0.00015)
+        for i in range(0,len(path)-1,399):
+            segment=path[i:i+400]
+            if len(segment)>1:
+                features.append({"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":segment}})
+    for a,neighbors in adj.items():
+        if len(neighbors)!=2:
+            for b in neighbors:
+                if (min(a,b),max(a,b)) not in used: walk(a,b)
+    for a,b in edges:
+        if (a,b) not in used: walk(a,b)
+    return {"type":"FeatureCollection","source":"BusOne / DELFI / OpenStreetMap","features":features}
+
+
 if __name__=="__main__":
-    data=build(download())
+    try:
+        data=build_gtfs()
+    except Exception as exc:
+        print(f"GTFS unavailable: {exc}; trying OSM route relations",file=sys.stderr,flush=True)
+        data=build(download())
+        data["source"]="OpenStreetMap ICE route relations"
     payload=json.dumps(data,separators=(",",":"),ensure_ascii=False)
     if len(payload)>12_000_000: raise ValueError("Network exceeds map size budget")
     OUTPUT.write_text(payload+"\n",encoding="utf-8")
