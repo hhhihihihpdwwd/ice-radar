@@ -1,5 +1,6 @@
 // ICE Radar 0.7 — one WebGL symbol layer, background position calculations.
 import {createDayIndex} from './ice-physics.mjs';
+import {journeyProfile,createProfilePanel} from './ice-profile.mjs';
 const dateFormat=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit'});
 const hourFormat=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Berlin',hour:'2-digit',hourCycle:'h23'});
 const dayAt=ms=>{const p=Object.fromEntries(dateFormat.formatToParts(ms).map(x=>[x.type,x.value]));return p.year+'-'+p.month+'-'+p.day;};
@@ -33,7 +34,7 @@ export function minimalSprite(stopped=false){
 const empty=()=>featureCollection([]);
 const workerContext=typeof WorkerGlobalScope!=='undefined'&&self instanceof WorkerGlobalScope;
 if(workerContext){
-  let timetable,routes,motion,index,indexDay,status,validDay=false,loading=null;
+  let timetable,routes,motion,index,indexDay,status,validDay=false,entryById=new Map(),loading=null;
   async function get(name){
     const r=await fetch(new URL(name,import.meta.url),{cache:'no-cache',signal:AbortSignal.timeout(45000)});
     if(!r.ok)throw Error(name+' HTTP '+r.status);
@@ -54,14 +55,16 @@ if(workerContext){
     try{await loading;}finally{loading=null;}
   }
   self.onmessage=async e=>{
-    const {type,now,request}=e.data;
+    const {type,now,request,selected}=e.data;
     try{
       if(type==='init'||type==='refresh'){await load();self.postMessage({type:'ready',status});return;}
-      if(type!=='tick'||!timetable)return;
+      if(!['tick','profile'].includes(type)||!timetable)return;
       const day=dayAt(now);
-      if(day!==indexDay){index=createDayIndex(timetable,routes,motion,serviceDates(now));indexDay=day;validDay=timetable.trips.some(t=>t.days.includes(day));}
+      if(day!==indexDay){index=createDayIndex(timetable,routes,motion,serviceDates(now));indexDay=day;validDay=timetable.trips.some(t=>t.days.includes(day));entryById=new Map(index.entries.map(e=>[e.trip.id+'@'+e.date,e]));}
+      const profile=selected?journeyProfile(entryById.get(selected),now,timetable,routes,motion):null;
+      if(type==='profile'){self.postMessage({type:'profile',selected,profile});return;}
       const result=frame(index,now);
-      self.postMessage({type:'frame',request,validDay,active:result.active,positions:result.positions,day});
+      self.postMessage({type:'frame',request,validDay,active:result.active,positions:result.positions,day,selected,profile});
     }catch(error){self.postMessage({type:'error',request,message:String(error?.message||error),retained:!!timetable});}
   };
 }
@@ -73,22 +76,26 @@ export function startTrainLayer(map,statusElement,{reduced=false}={}){
   map.addImage('minimal-moving',minimalSprite(false),{pixelRatio:3});
   map.addImage('minimal-stop',minimalSprite(true),{pixelRatio:3});
   map.addSource('ice-trains',{type:'geojson',data:empty(),maxzoom:14,buffer:32,promoteId:'id'});
+  map.addLayer({id:'ice-selection',type:'circle',source:'ice-trains',filter:['==',['get','id'],''],paint:{'circle-radius':10,'circle-color':'#143a51','circle-opacity':.7,'circle-stroke-color':'#98ddff','circle-stroke-width':1.4}});
   map.addLayer({id:'ice-trains',type:'symbol',source:'ice-trains',layout:{
     'icon-image':['get','sprite'],
     'icon-size':['interpolate',['linear'],['zoom'],3,.70,6,.90,9,1.10,13,1.35,17,1.55],
     'icon-rotate':['get','bearing'],'icon-rotation-alignment':'map','icon-pitch-alignment':'map',
     'icon-allow-overlap':true,'icon-ignore-placement':true,'icon-padding':0
   },paint:{'icon-opacity':.98}});
-  let trainPopup=null;
+  let selected=null;
+  function closeProfile(){selected=null;panel.hide();map.setFilter('ice-selection',['==',['get','id'],'']);}
+  const panel=createProfilePanel(closeProfile);
+  const escape=e=>{if(e.key==='Escape'&&selected)closeProfile();};
+  document.addEventListener('keydown',escape);
   map.on('mouseenter','ice-trains',()=>{map.getCanvas().style.cursor='pointer';});
   map.on('mouseleave','ice-trains',()=>{map.getCanvas().style.cursor='';});
   map.on('click','ice-trains',e=>{
-    const feature=e.features?.[0];if(!feature)return;
-    const p=feature.properties;const content=document.createElement('div');
-    const heading=document.createElement('strong');heading.textContent=p.number||'ICE';content.append(heading);
-    const sub=document.createElement('div');sub.style.cssText='font-size:12px;color:#c5d8e6;margin-top:5px';
-    sub.textContent=(p.number?'Fahrplansimulation':'Zugnummer nicht verfügbar')+' · '+p.speed+' km/h (berechnet)';content.append(sub);
-    trainPopup?.remove();trainPopup=new window.maplibregl.Popup({offset:12,maxWidth:'260px'}).setLngLat(feature.geometry.coordinates).setDOMContent(content).addTo(map);
+    const feature=e.features?.[0];if(!feature||!available)return;
+    const id=feature.properties.id;
+    if(id===selected){closeProfile();return;}
+    selected=id;panel.showLoading();map.setFilter('ice-selection',['==',['get','id'],id]);
+    worker.postMessage({type:'profile',selected,now:Date.now()});
   });
   let worker,available=false,pending=false,refreshing=false,timer=null,seq=0,lastDay=null,refreshDay=null,lastFrame=null,closed=false;
   const details=()=> 'Berechnete Positionen nach Sollfahrplan. Keine GPS-Daten. Fehlende oder unplausible Teilstrecken werden ausgeblendet.';
@@ -99,7 +106,7 @@ export function startTrainLayer(map,statusElement,{reduced=false}={}){
     // Refresh a long-running tab once per new Berlin calendar day after 05:00.
     const hour=Number(hourFormat.format(now));
     if(day!==refreshDay&&hour>=5){refreshDay=day;refreshing=true;worker.postMessage({type:'refresh'});return;}
-    pending=true;worker.postMessage({type:'tick',now,request:++seq});
+    pending=true;worker.postMessage({type:'tick',now,request:++seq,selected});
   }
   function failed(msg,retained){
     pending=false;refreshing=false;
@@ -109,15 +116,17 @@ export function startTrainLayer(map,statusElement,{reduced=false}={}){
   }
   setStatus('Simulation lädt …','loading');
   try{worker=new Worker(new URL(import.meta.url),{type:'module',name:'ice-position-worker'});}
-  catch(e){failed(String(e),false);return ()=>{};}
+  catch(e){failed(String(e),false);document.removeEventListener('keydown',escape);panel.destroy();return ()=>{};}
   worker.onmessage=e=>{
     const m=e.data;if(closed)return;
     if(m.type==='ready'){available=true;refreshing=false;pending=false;refreshDay=Number(hourFormat.format(Date.now()))>=5?dayAt(Date.now()):null;setStatus('Fahrplansimulation','ready',details());schedule(0);return;}
     if(m.type==='error'){failed(m.message,m.retained);return;}
+    if(m.type==='profile'){if(selected&&m.selected===selected)panel.render(m.profile);return;}
     if(m.type!=='frame'||m.request!==seq)return;
     pending=false;lastDay=m.day;lastFrame=m;
     if(document.hidden)return;
     map.getSource('ice-trains')?.setData(featureCollection(m.positions));
+    if(selected&&m.selected===selected)panel.render(m.profile);
     const label=m.validDay?m.positions.length+' ICE · Simulation':'Fahrplan nicht aktuell';
     setStatus(label,m.validDay?'ready':'warning',details()+' '+m.positions.length+' von '+m.active+' gerade planmäßig aktiven Fahrten darstellbar.');
     // One update in flight; no animation loop, no work in background tabs.
@@ -128,7 +137,7 @@ export function startTrainLayer(map,statusElement,{reduced=false}={}){
   function visibility(){clearTimeout(timer);if(!document.hidden){if(lastFrame&&available)setStatus('Simulation aktualisiert …','loading');schedule(0);}}
   document.addEventListener('visibilitychange',visibility);
   worker.postMessage({type:'init'});
-  const destroy=()=>{closed=true;clearTimeout(timer);document.removeEventListener('visibilitychange',visibility);worker.terminate();trainPopup?.remove();};
+  const destroy=()=>{closed=true;clearTimeout(timer);document.removeEventListener('visibilitychange',visibility);worker.terminate();document.removeEventListener('keydown',escape);panel.destroy();};
   map.once('remove',destroy);
   return destroy;
 }
