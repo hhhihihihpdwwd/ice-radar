@@ -58,7 +58,7 @@ export function createDayIndex(timetable,routes,motion,dates){
     const positions=[];
     for(const e of entries){if(nowMs<e.start||nowMs>e.end)continue;
       const p=positionAt(e.trip,e.date,nowMs,timetable,routes,motion,e.origin);
-      if(p)positions.push({id:e.trip.id+'@'+e.date,number:e.trip.number,...p});
+      if(p)positions.push({id:e.trip.id+'@'+e.date,number:e.trip.number_source==='trip_short_name'?e.trip.number:null,numberSource:e.trip.number_source||null,...p});
     }
     return positions;
   }};
