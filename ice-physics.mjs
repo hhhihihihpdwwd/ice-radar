@@ -47,6 +47,19 @@ export function positionAt(trip,serviceDate,nowMs,timetable,routes,motion,origin
   const value=motionAt(p,t-a[3]);
   return {...pointAt(leg,value.metres),speedKmh:value.speedKmh,state:'moving',quality:p.quality,legId:id};
 }
+export function trainNumber(trip,date){
+  if(trip.number_source==='trip_short_name'&&/^ICE [0-9]{1,5}$/.test(trip.number||''))return {number:trip.number,source:'trip_short_name'};
+  const a=trip.numberAssignments?.[date];
+  if(a?.source==='swiss_gtfs'&&a.matched_stations>=2&&/^ICE [0-9]{1,5}$/.test(a.number))return {number:a.number,source:a.source};
+  return {number:null,source:null};
+}
+export function attachNumbers(timetable,data){
+  if(!data||data.schema_version!==1)return;
+  for(const trip of timetable.trips){
+    trip.numberAssignments=Object.create(null);
+    for(const date of trip.days){const a=data.assignments?.[trip.id+'@'+date];if(a)trip.numberAssignments[date]=a;}
+  }
+}
 export function createDayIndex(timetable,routes,motion,dates){
   // Build once per service-day change. No polling, routing or physics in a frame.
   const entries=[];
@@ -58,7 +71,7 @@ export function createDayIndex(timetable,routes,motion,dates){
     const positions=[];
     for(const e of entries){if(nowMs<e.start||nowMs>e.end)continue;
       const p=positionAt(e.trip,e.date,nowMs,timetable,routes,motion,e.origin);
-      if(p)positions.push({id:e.trip.id+'@'+e.date,number:e.trip.number_source==='trip_short_name'?e.trip.number:null,numberSource:e.trip.number_source||null,...p});
+      if(p){const n=trainNumber(e.trip,e.date);positions.push({id:e.trip.id+'@'+e.date,number:n.number,numberSource:n.source,...p});}
     }
     return positions;
   }};
