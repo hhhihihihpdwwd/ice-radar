@@ -19,7 +19,7 @@ jobs:
       - uses: actions/configure-pages@v5
       - name: Generate cached ICE-only geometry
         run: |
-          if [ ! -s ice-network.geojson ]; then
+          if [ ! -s ice-network.geojson ] || ! python3 -c 'import json; assert json.load(open("ice-network.geojson")).get("schema_version",0) >= 2'; then
             python3 scripts/build_ice_network.py
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
