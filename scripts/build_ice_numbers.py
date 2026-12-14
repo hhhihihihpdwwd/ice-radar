@@ -107,13 +107,12 @@ def main():
     window=[today+dt.timedelta(days=i) for i in range(-3,32)]
     result={};ambiguous=0;source_state="unavailable";count=0;resource=None
     try:
-        with get(CATALOG,30) as f:catalog=json.load(f)
-        resources=[r for r in catalog["result"]["resources"] if re.fullmatch(r"GTFS_FP2027_\d{8}\.zip",r.get("name",""),re.I)]
-        if not resources:raise ValueError("No current Swiss GTFS ZIP in catalog")
-        r=max(resources,key=lambda x:x["name"]);resource=r["url"]
-        if not resource.startswith("https://"):raise ValueError("Unexpected data URL")
+        # The publisher exposes a stable latest-resource permalink.
+        # Avoid making the CKAN metadata API a required dependency.
+        resource="https://data.opentransportdata.swiss/de/dataset/timetable-2027-gtfs2020/permalink"
         with tempfile.TemporaryFile() as temp:
             with get(resource,120) as f:
+                print("Swiss feed response:",f.status,f.headers.get("Content-Type"),flush=True)
                 while chunk:=f.read(1024*1024):temp.write(chunk)
             temp.seek(0)
             with zipfile.ZipFile(temp) as z:candidates,stations=source_trips(z,window)
