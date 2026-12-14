@@ -1,7 +1,5 @@
 // ICE Radar 0.7 — one WebGL symbol layer, background position calculations.
 import {createDayIndex} from './ice-physics.mjs';
-import {TYPES,LABELS,plannedType,sprite} from './ice-fleet.mjs';
-const fleetCache=new WeakMap();
 const dateFormat=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit'});
 const hourFormat=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Berlin',hour:'2-digit',hourCycle:'h23'});
 const dayAt=ms=>{const p=Object.fromEntries(dateFormat.formatToParts(ms).map(x=>[x.type,x.value]));return p.year+'-'+p.month+'-'+p.day;};
@@ -9,21 +7,28 @@ export function serviceDates(ms){
   const [y,m,d]=dayAt(ms).split('-').map(Number);
   return [-2,-1,0].map(offset=>new Date(Date.UTC(y,m-1,d+offset)).toISOString().slice(0,10));
 }
-export function attachFleet(index,timetable){
-  const types=new Map(index.entries.map(e=>[e.trip.id+'@'+e.date,plannedType(e.trip,timetable.stops,e.date)]));
-  fleetCache.set(index,types);return index;
-}
 export function frame(index,now){
   const active=index.entries.filter(e=>now>=e.start&&now<=e.end).length;
   const seen=new Set(),positions=[];
   for(const p of index.at(now)){
     if(seen.has(p.id)||!Number.isFinite(p.lon)||!Number.isFinite(p.lat)||Math.abs(p.lon)>180||Math.abs(p.lat)>90||!Number.isFinite(p.speedKmh))continue;
-    seen.add(p.id);const fleet=fleetCache.get(index)?.get(p.id)||{type:null,iconType:'ice4',confidence:'fallback',source:null};positions.push({...p,vehicleType:fleet.type,iconType:fleet.iconType,typeConfidence:fleet.confidence,typeSource:fleet.source});
+    seen.add(p.id);positions.push(p);
   }
   return {active,positions};
 }
 export function featureCollection(positions){
-  return {type:'FeatureCollection',features:positions.map(p=>({type:'Feature',id:p.id,geometry:{type:'Point',coordinates:[p.lon,p.lat]},properties:{id:p.id,number:p.number||'ICE',bearing:p.bearing??0,state:p.state,quality:p.quality,speed:Math.round(p.speedKmh),vehicleType:p.vehicleType||'',iconType:TYPES.includes(p.iconType)?p.iconType:'ice4',typeConfidence:p.typeConfidence||'fallback',typeSource:p.typeSource||'',sprite:'fleet-'+(TYPES.includes(p.iconType)?p.iconType:'ice4')+(p.state==='station'?'-stop':'')}}))};
+  return {type:'FeatureCollection',features:positions.map(p=>({type:'Feature',id:p.id,geometry:{type:'Point',coordinates:[p.lon,p.lat]},properties:{id:p.id,number:p.numberSource==='trip_short_name'&&p.number?p.number:'',bearing:p.bearing??0,state:p.state,quality:p.quality,speed:Math.round(p.speedKmh),sprite:p.state==='station'?'minimal-stop':'minimal-moving'}}))};
+}
+// Crisp 2D radar symbol: circle with a small north-facing directional tip.
+export function minimalSprite(stopped=false){
+  const canvas=document.createElement('canvas');canvas.width=48;canvas.height=48;
+  const c=canvas.getContext('2d');
+  c.clearRect(0,0,48,48);
+  c.fillStyle='#f1f6fc';c.strokeStyle='#101e2a';c.lineWidth=3.5;
+  c.lineJoin='round';
+  c.beginPath();c.arc(24,25,11,0,Math.PI*2);c.fill();c.stroke();
+  if(!stopped){c.beginPath();c.moveTo(24,3);c.lineTo(31,13);c.lineTo(17,13);c.closePath();c.stroke();c.fill();}
+  return c.getImageData(0,0,48,48);
 }
 const empty=()=>featureCollection([]);
 const workerContext=typeof WorkerGlobalScope!=='undefined'&&self instanceof WorkerGlobalScope;
@@ -54,7 +59,7 @@ if(workerContext){
       if(type==='init'||type==='refresh'){await load();self.postMessage({type:'ready',status});return;}
       if(type!=='tick'||!timetable)return;
       const day=dayAt(now);
-      if(day!==indexDay){index=attachFleet(createDayIndex(timetable,routes,motion,serviceDates(now)),timetable);indexDay=day;validDay=timetable.trips.some(t=>t.days.includes(day));}
+      if(day!==indexDay){index=createDayIndex(timetable,routes,motion,serviceDates(now));indexDay=day;validDay=timetable.trips.some(t=>t.days.includes(day));}
       const result=frame(index,now);
       self.postMessage({type:'frame',request,validDay,active:result.active,positions:result.positions,day});
     }catch(error){self.postMessage({type:'error',request,message:String(error?.message||error),retained:!!timetable});}
@@ -65,11 +70,12 @@ export function startTrainLayer(map,statusElement,{reduced=false}={}){
   const statusText=statusElement.querySelector('[data-train-status]');
   const dot=statusElement.querySelector('[data-train-dot]');
   const setStatus=(label,state,title)=>{statusText.textContent=label;dot.dataset.state=state;statusElement.title=title||label;};
-  for(const type of TYPES){for(const stopped of [false,true])map.addImage('fleet-'+type+(stopped?'-stop':''),sprite(type,stopped),{pixelRatio:4});}
+  map.addImage('minimal-moving',minimalSprite(false),{pixelRatio:3});
+  map.addImage('minimal-stop',minimalSprite(true),{pixelRatio:3});
   map.addSource('ice-trains',{type:'geojson',data:empty(),maxzoom:14,buffer:32,promoteId:'id'});
   map.addLayer({id:'ice-trains',type:'symbol',source:'ice-trains',layout:{
     'icon-image':['get','sprite'],
-    'icon-size':['interpolate',['linear'],['zoom'],3,.60,6,.82,9,1,13,1.25,17,1.55],
+    'icon-size':['interpolate',['linear'],['zoom'],3,.70,6,.90,9,1.10,13,1.35,17,1.55],
     'icon-rotate':['get','bearing'],'icon-rotation-alignment':'map','icon-pitch-alignment':'map',
     'icon-allow-overlap':true,'icon-ignore-placement':true,'icon-padding':0
   },paint:{'icon-opacity':.98}});
@@ -81,11 +87,11 @@ export function startTrainLayer(map,statusElement,{reduced=false}={}){
     const p=feature.properties;const content=document.createElement('div');
     const heading=document.createElement('strong');heading.textContent=p.number||'ICE';content.append(heading);
     const sub=document.createElement('div');sub.style.cssText='font-size:12px;color:#c5d8e6;margin-top:5px';
-    sub.textContent=p.typeConfidence==='fallback'?'ICE 4 · Standardmodell (Baureihe unbekannt)':(LABELS[p.vehicleType]||'ICE')+(p.typeConfidence==='estimated_corridor'?' · geschätzter Einsatz':' · planmäßiger Einsatz');content.append(sub);
+    sub.textContent=(p.number?'Fahrplansimulation':'Zugnummer nicht verfügbar')+' · '+p.speed+' km/h (berechnet)';content.append(sub);
     trainPopup?.remove();trainPopup=new window.maplibregl.Popup({offset:12,maxWidth:'260px'}).setLngLat(feature.geometry.coordinates).setDOMContent(content).addTo(map);
   });
   let worker,available=false,pending=false,refreshing=false,timer=null,seq=0,lastDay=null,refreshDay=null,lastFrame=null,closed=false;
-  const details=()=> 'Berechnete Positionen nach Sollfahrplan. Keine GPS-Daten. Fehlende oder unplausible Teilstrecken werden ausgeblendet. Unbekannte Baureihen werden als ICE 4 dargestellt.';
+  const details=()=> 'Berechnete Positionen nach Sollfahrplan. Keine GPS-Daten. Fehlende oder unplausible Teilstrecken werden ausgeblendet.';
   function schedule(delay){clearTimeout(timer);if(!closed&&!document.hidden)timer=setTimeout(tick,delay);}
   function tick(){
     if(closed||document.hidden||!available||pending||refreshing)return;
