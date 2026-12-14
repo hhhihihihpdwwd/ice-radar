@@ -1,6 +1,7 @@
 // ICE Radar 0.7 — one WebGL symbol layer, background position calculations.
 import {createDayIndex} from './ice-physics.mjs';
 const dateFormat=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit'});
+const hourFormat=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Berlin',hour:'2-digit',hourCycle:'h23'});
 const dayAt=ms=>{const p=Object.fromEntries(dateFormat.formatToParts(ms).map(x=>[x.type,x.value]));return p.year+'-'+p.month+'-'+p.day;};
 export function serviceDates(ms){
   const [y,m,d]=dayAt(ms).split('-').map(Number);
@@ -21,7 +22,7 @@ export function featureCollection(positions){
 const empty=()=>featureCollection([]);
 const workerContext=typeof WorkerGlobalScope!=='undefined'&&self instanceof WorkerGlobalScope;
 if(workerContext){
-  let timetable,routes,motion,index,indexDay,status,loading=null;
+  let timetable,routes,motion,index,indexDay,status,validDay=false,loading=null;
   async function get(name){
     const r=await fetch(new URL(name,import.meta.url),{cache:'no-cache',signal:AbortSignal.timeout(45000)});
     if(!r.ok)throw Error(name+' HTTP '+r.status);
@@ -47,8 +48,7 @@ if(workerContext){
       if(type==='init'||type==='refresh'){await load();self.postMessage({type:'ready',status});return;}
       if(type!=='tick'||!timetable)return;
       const day=dayAt(now);
-      if(day!==indexDay){index=createDayIndex(timetable,routes,motion,serviceDates(now));indexDay=day;}
-      const validDay=timetable.trips.some(t=>t.days.includes(day));
+      if(day!==indexDay){index=createDayIndex(timetable,routes,motion,serviceDates(now));indexDay=day;validDay=timetable.trips.some(t=>t.days.includes(day));}
       const result=frame(index,now);
       self.postMessage({type:'frame',request,validDay,active:result.active,positions:result.positions,day});
     }catch(error){self.postMessage({type:'error',request,message:String(error?.message||error),retained:!!timetable});}
@@ -90,8 +90,8 @@ export function startTrainLayer(map,statusElement,{reduced=false}={}){
     if(closed||document.hidden||!available||pending||refreshing)return;
     const now=Date.now(),day=dayAt(now);
     // Refresh a long-running tab once per new Berlin calendar day after 05:00.
-    const hour=Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Berlin',hour:'2-digit',hourCycle:'h23'}).format(now));
-    if(lastDay&&day!==refreshDay&&hour>=5){refreshDay=day;refreshing=true;worker.postMessage({type:'refresh'});return;}
+    const hour=Number(hourFormat.format(now));
+    if(day!==refreshDay&&hour>=5){refreshDay=day;refreshing=true;worker.postMessage({type:'refresh'});return;}
     pending=true;worker.postMessage({type:'tick',now,request:++seq});
   }
   function failed(msg,retained){
@@ -105,7 +105,7 @@ export function startTrainLayer(map,statusElement,{reduced=false}={}){
   catch(e){failed(String(e),false);return ()=>{};}
   worker.onmessage=e=>{
     const m=e.data;if(closed)return;
-    if(m.type==='ready'){available=true;refreshing=false;pending=false;refreshDay=dayAt(Date.now());setStatus('Fahrplansimulation','ready',details());schedule(0);return;}
+    if(m.type==='ready'){available=true;refreshing=false;pending=false;refreshDay=Number(hourFormat.format(Date.now()))>=5?dayAt(Date.now()):null;setStatus('Fahrplansimulation','ready',details());schedule(0);return;}
     if(m.type==='error'){failed(m.message,m.retained);return;}
     if(m.type!=='frame'||m.request!==seq)return;
     pending=false;lastDay=m.day;lastFrame=m;
