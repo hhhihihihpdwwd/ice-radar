@@ -64,15 +64,18 @@ def days_for(z, window):
     return active
 
 def product(r,t):
-    # Never interpret a plain IC or EC number as an ICE.
+    # GTFS route names identify a route/line, not a particular train.
     fields=[r.get("route_short_name",""),r.get("route_long_name",""),t.get("trip_short_name","")]
     if not any(ICE.search(v or "") for v in fields): return None
-    short=t.get("trip_short_name","").strip()
-    if short.isdecimal() and len(short)<=5: return "ICE "+short
-    for v in [short]+fields[:2]:
-        match=NUMBER.search(v or "")
-        if match: return "ICE "+match.group(1)
-    return "ICE"  # Unavailable train number is not invented.
+    short=(t.get("trip_short_name") or "").strip()
+    match=re.fullmatch(r"(?:ICE[\s-]*)?(\d{1,5})",short,re.I)
+    if not match: return "ICE"
+    number=match.group(1)
+    # A repeated route label is ambiguous even if copied into trip_short_name.
+    for field in fields[:2]:
+        route_match=re.fullmatch(r"(?:ICE[\s-]*)?(\d{1,5})",(field or "").strip(),re.I)
+        if route_match and int(route_match.group(1))==int(number): return "ICE"
+    return "ICE "+number
 
 def make_snapshot(z, today):
     window=[today+dt.timedelta(days=i) for i in range(-2,30)]
@@ -91,6 +94,8 @@ def make_snapshot(z, today):
         if agency.get("agency_timezone","Europe/Berlin")!="Europe/Berlin":
             raise ValueError("Unexpected ICE agency timezone")
         trips[t["trip_id"]]={"id":t["trip_id"],"number":label if label!="ICE" else None,
+            "number_source":"trip_short_name" if label!="ICE" else None,
+            "route_label":r.get("route_short_name") or None,
             "route_id":t["route_id"],"service_id":t["service_id"],"shape_id":t.get("shape_id") or None,
             "headsign":t.get("trip_headsign") or None,"days":sorted(dates)}
     if not trips: raise ValueError("No ICE trips identified")
@@ -170,8 +175,11 @@ def validate(data,today,previous=None):
             old=previous.get("daily_counts",{}).get(key,0)
             if old>=100 and counts[key]<old*0.70:
                 raise ValueError(f"Suspicious day coverage drop on {key}: {old} -> {counts[key]}")
-    if not numbered: raise ValueError("No ICE train numbers found")
-    return {"trip_patterns":len(data["trips"]),"numbered_patterns":numbered,
+    # A valid schedule may contain no individual train numbers.
+    if any(t["number"] and t.get("number_source")!="trip_short_name" for t in data["trips"]):
+        raise ValueError("Train number without trip-level provenance")
+    return {"trip_patterns":len(data["trips"]),"numbered_patterns":numbered,"numbering_policy":"trip_short_name only; ambiguous route labels excluded",
+            "today_numbered_journeys":sum(bool(t["number"]) and today.isoformat() in t["days"] for t in data["trips"]),
             "stops":len(data["stops"]),"service_days":len(counts),
             "daily_counts":dict(sorted(counts.items())),"today":today.isoformat(),
             "today_journeys":counts[today.isoformat()],
@@ -201,11 +209,14 @@ def retain_previous_service_days(data, previous_data, today):
         dates=sorted(missing.intersection(old["days"]))
         if not dates: continue
         copy=dict(old,days=dates)
+        if copy.get("number_source")!="trip_short_name":
+            copy["number"]=None
+            copy["number_source"]=None
         for entry in copy["stops"]:
             key=entry[1]
             data["stops"].setdefault(key,previous_data["stops"][key])
         current=by_id.get(copy["id"])
-        same=current and all(current.get(k)==copy.get(k) for k in ("number","route_id","service_id","shape_id","headsign","stops"))
+        same=current and all(current.get(k)==copy.get(k) for k in ("number","number_source","route_label","route_id","service_id","shape_id","headsign","stops"))
         if same:
             current["days"]=sorted(set(current["days"]+dates))
         else:
@@ -227,7 +238,10 @@ def self_test():
         except ValueError: pass
         else: raise AssertionError("Invalid time accepted")
     assert product({"route_short_name":"IC 123"},{"trip_short_name":"123"}) is None
-    assert product({"route_short_name":"ICE 123"},{})=="ICE 123"
+    assert product({"route_short_name":"ICE 123"},{})=="ICE"
+    assert product({"route_short_name":"ICE 50"},{"trip_short_name":"ICE 50"})=="ICE"
+    assert product({"route_short_name":"ICE 50"},{"trip_short_name":"1652"})=="ICE 1652"
+    assert product({"route_short_name":"ICE 50"},{"trip_short_name":"ICE 1652"})=="ICE 1652"
     assert product({"route_short_name":"ICE"},{"trip_short_name":"123"})=="ICE 123"
     assert product({"route_short_name":"ICE"},{})=="ICE"
     today=dt.date(2026,12,15)
