@@ -188,10 +188,65 @@ def atomic(path,payload):
     temp.write_bytes(payload)
     os.replace(temp,path)
 
+def retain_previous_service_days(data, previous_data, today):
+    """Keep up to two previous days if the new rolling feed no longer contains them."""
+    if not previous_data:
+        return []
+    wanted={(today-dt.timedelta(days=i)).isoformat() for i in (1,2)}
+    present={d for t in data["trips"] for d in t["days"]}
+    missing=wanted-present
+    retained=set()
+    by_id={t["id"]:t for t in data["trips"]}
+    for old in previous_data.get("trips",[]):
+        dates=sorted(missing.intersection(old["days"]))
+        if not dates: continue
+        copy=dict(old,days=dates)
+        for entry in copy["stops"]:
+            key=entry[1]
+            data["stops"].setdefault(key,previous_data["stops"][key])
+        current=by_id.get(copy["id"])
+        same=current and all(current.get(k)==copy.get(k) for k in ("number","route_id","service_id","shape_id","headsign","stops"))
+        if same:
+            current["days"]=sorted(set(current["days"]+dates))
+        else:
+            if current:
+                copy["source_trip_id"]=copy.get("source_trip_id",copy["id"])
+                copy["id"]=copy["id"]+"@"+dates[0]
+                while copy["id"] in by_id: copy["id"]+="~"
+            by_id[copy["id"]]=copy
+            data["trips"].append(copy)
+        retained.update(dates)
+    data["trips"].sort(key=lambda t:t["id"])
+    return sorted(retained)
+
+def self_test():
+    assert seconds("25:10:00")==90600
+    assert seconds("00:00:00")==0
+    for invalid in ("", "12:60:00", "-1:00:00"):
+        try: seconds(invalid)
+        except ValueError: pass
+        else: raise AssertionError("Invalid time accepted")
+    assert product({"route_short_name":"IC 123"},{"trip_short_name":"123"}) is None
+    assert product({"route_short_name":"ICE 123"},{})=="ICE 123"
+    assert product({"route_short_name":"ICE"},{"trip_short_name":"123"})=="ICE 123"
+    assert product({"route_short_name":"ICE"},{})=="ICE"
+    today=dt.date(2026,12,15)
+    trip={"id":"x","days":["2026-12-14"],"stops":[[1,"a",86000,86000,"0","0"],[2,"b",90000,90000,"0","0"]]}
+    previous={"trips":[trip],"stops":{"a":{"name":"A"},"b":{"name":"B"}}}
+    current={"trips":[],"stops":{}}
+    assert retain_previous_service_days(current,previous,today)==["2026-12-14"]
+    assert current["trips"][0]["stops"][-1][2]==90000
+    assert set(current["stops"])=={"a","b"}
+    assert retain_previous_service_days(current,previous,today)==[]
+    print("Self-tests passed: ICE filter, midnight times, previous-day retention",flush=True)
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--feed",type=pathlib.Path,help="Local GTFS ZIP for reproducible checks")
+    parser.add_argument('--self-test',action='store_true')
     args=parser.parse_args()
+    self_test()
+    if args.self_test: return
     today=dt.datetime.now(TZ).date()
     previous=json.loads(STATUS.read_text()) if STATUS.exists() else None
     if args.feed:
@@ -203,7 +258,10 @@ def main():
                 while chunk:=response.read(1024*1024): temp.write(chunk)
             temp.seek(0)
             with zipfile.ZipFile(temp) as z: data,dupes=make_snapshot(z,today)
+    previous_data=json.loads(OUT.read_text()) if OUT.exists() else None
+    retained=retain_previous_service_days(data,previous_data,today)
     report=validate(data,today,previous)
+    report["retained_previous_service_days"]=retained
     payload=encoded(data)
     if len(payload)>25_000_000: raise ValueError("Timetable exceeds size budget")
     report.update({"schema_version":1,"checked_at":dt.datetime.now(dt.timezone.utc).isoformat(),
