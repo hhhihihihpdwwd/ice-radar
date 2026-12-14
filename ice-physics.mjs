@@ -41,7 +41,7 @@ export function positionAt(trip,serviceDate,nowMs,timetable,routes,motion,origin
   const t=(nowMs-originMs)/1000,stops=trip.stops;
   if(t<stops[0][3]||t>stops[stops.length-1][2])return null;
   const i=Math.max(0,upper(stops,t,x=>x[2])-1),a=stops[i],b=stops[i+1];
-  if(t<=a[3]||!b){const stop=timetable.stops[a[1]];return {lon:stop.lon,lat:stop.lat,bearing:null,speedKmh:0,state:'station',stopId:a[1],quality:'scheduled_stop'};}
+  if(t<=a[3]||!b){const stop=timetable.stops[a[1]];const next=b?routes.legs[routes.lookup[a[1]]?.[b[1]]]:null;const prev=i>0?routes.legs[routes.lookup[stops[i-1][1]]?.[a[1]]]:null;const bearing=next?pointAt(next,0).bearing:prev?pointAt(prev,prev.length_m??Number.MAX_SAFE_INTEGER).bearing:null;return {lon:stop.lon,lat:stop.lat,bearing,speedKmh:0,state:'station',stopId:a[1],quality:'scheduled_stop'};}
   const id=routes.lookup[a[1]]?.[b[1]],p=motion.profiles[id]?.[String(b[2]-a[3])],leg=routes.legs[id];
   if(!p||!leg)return null;
   const value=motionAt(p,t-a[3]);
