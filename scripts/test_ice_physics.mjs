@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import {serviceOrigin,motionAt,pointAt,positionAt,createDayIndex} from '../ice-physics.mjs';
+assert.equal(new Date(serviceOrigin('2026-12-14')).toISOString(),'2026-12-13T23:00:00.000Z');
+assert.equal(new Date(serviceOrigin('2026-07-14')).toISOString(),'2026-07-13T22:00:00.000Z');
+// GTFS defines the service origin as local noon minus 12 elapsed hours.
+assert.equal(new Date(serviceOrigin('2027-03-28')).toISOString(),'2027-03-27T22:00:00.000Z');
+const p={duration_s:20,length_m:100,quality:'estimated_limits',knots:[[0,0,0],[10,50,10],[20,100,0]]};
+assert.deepEqual(motionAt(p,5),{metres:12.5,speedKmh:18});
+assert.equal(motionAt(p,20).metres,100);
+const leg={geometry:[[10,50],[10.01,50],[10.02,50]]};
+const point=pointAt(leg,100);
+assert(point.lon>10&&point.lon<10.01);
+const trip={id:'fixture',number:'ICE TEST',days:['2026-12-14'],stops:[[1,'a',86300,86300],[2,'b',86320,86400],[3,'c',86420,86420]]};
+const t={trips:[trip],stops:{a:{lon:10,lat:50},b:{lon:10.01,lat:50},c:{lon:10.02,lat:50}}};
+const routes={lookup:{a:{b:'ab'},b:{c:'bc'}},legs:{ab:leg,bc:leg}};
+const m={profiles:{ab:{20:p},bc:{20:p}}};
+const origin=serviceOrigin('2026-12-14');
+assert.equal(positionAt(trip,'2026-12-14',origin+86330*1000,t,routes,m).state,'station');
+assert.equal(positionAt(trip,'2026-12-14',origin+86405*1000,t,routes,m).state,'moving');
+assert.equal(positionAt(trip,'2026-12-14',origin+86405*1000,t,routes,{profiles:{}}),null);
+assert.equal(createDayIndex(t,routes,m,['2026-12-14']).at(origin+86405*1000).length,1);
+console.log('Browser engine tests passed: interpolation, dwell, overnight, DST, missing path rejection.');
