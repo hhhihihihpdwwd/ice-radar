@@ -18,11 +18,11 @@ import time
 # Only relations explicitly tagged with the ICE product in their reference.
 QUERY = r'''
 [out:json][timeout:90];
-rel["route"="train"]["ref"~"(^|[^[:alnum:]])ICE([[:space:][:digit:];/]|$)",i](43,-1,58,25)->.ice;
+rel["route"="train"]["ref"~"(^|[^[:alnum:]])ICE([[:space:][:digit:];/]|$)",i](47,5,55.2,15.5)->.ice;
 way(r.ice)["railway"="rail"];
 out geom;
 '''
-ENDPOINTS = ("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter")
+ENDPOINTS = ("https://overpass.private.coffee/api/interpreter", "https://ovp.dresel.systems/api/interpreter", "https://overpass-api.de/api/interpreter")
 OUTPUT = pathlib.Path("ice-network.geojson")
 
 def download():
@@ -186,14 +186,44 @@ def build_gtfs():
     return {"type":"FeatureCollection","source":"BusOne / DELFI / OpenStreetMap","features":features}
 
 
+def report_coverage(data):
+    pts=[p for f in data["features"] for p in f["geometry"]["coordinates"]]
+    if not pts: return []
+    hubs={"Hamburg":(10.0067,53.5527),"Berlin":(13.3694,52.5251),"Hannover":(9.741,52.377),
+          "Köln":(6.958,50.943),"Frankfurt":(8.6638,50.1072),"München":(11.5583,48.1402),
+          "Stuttgart":(9.182,48.784),"Leipzig":(12.382,51.345)}
+    missing=[name for name,(x,y) in hubs.items() if not any((p[0]-x)**2+(p[1]-y)**2<0.09**2 for p in pts)]
+    print("Network coverage: "+(", ".join(missing)+" missing" if missing else "all eight major German hubs represented"),flush=True)
+    return missing
+
 if __name__=="__main__":
+    datasets=[]
+    if OUTPUT.exists():
+        try: datasets.append(json.loads(OUTPUT.read_text(encoding="utf-8")))
+        except Exception: pass
+    if not datasets:
+        try: datasets.append(build_gtfs())
+        except Exception as exc: print(f"GTFS unavailable: {exc}",file=sys.stderr,flush=True)
     try:
-        data=build_gtfs()
+        osm=build(download())
+        osm["source"]="OpenStreetMap ICE route relations"
+        datasets.append(osm)
     except Exception as exc:
-        print(f"GTFS unavailable: {exc}; trying OSM route relations",file=sys.stderr,flush=True)
-        data=build(download())
-        data["source"]="OpenStreetMap ICE route relations"
+        print(f"OSM route supplement unavailable: {exc}",file=sys.stderr,flush=True)
+    if not datasets: raise RuntimeError("No verified ICE data available")
+    seen=set()
+    features=[]
+    for dataset in datasets:
+        for f in dataset.get("features",[]):
+            pts=tuple(tuple(p) for p in f["geometry"]["coordinates"])
+            key=min(pts,pts[::-1])
+            if key not in seen:
+                seen.add(key)
+                features.append(f)
+    data={"type":"FeatureCollection","source":"BusOne / DELFI / OpenStreetMap" if any("BusOne" in d.get("source","") for d in datasets) else "OpenStreetMap ICE route relations","features":features,"schema_version":2}
+    missing=report_coverage(data)
+    data["missing_major_hubs"]=missing
     payload=json.dumps(data,separators=(",",":"),ensure_ascii=False)
     if len(payload)>12_000_000: raise ValueError("Network exceeds map size budget")
     OUTPUT.write_text(payload+"\n",encoding="utf-8")
-    print(f"ICE-only map: {len(data['features'])} lines, {len(payload):,} bytes",flush=True)
+    print(f"ICE-only map: {len(features)} lines, {len(payload):,} bytes",flush=True)
