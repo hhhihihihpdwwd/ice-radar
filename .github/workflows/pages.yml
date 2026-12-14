@@ -39,22 +39,32 @@ jobs:
       - name: Build and verify ICE railway paths and speed limits
         run: |
           python3 -m py_compile scripts/build_ice_routes.py
-          python3 scripts/build_ice_routes.py
+          if python3 -c 'import json,hashlib,datetime; from zoneinfo import ZoneInfo; r=json.load(open("ice-route-status.json")); d=json.load(open("ice-route-legs.json")); H=lambda p: hashlib.sha256(open(p,"rb").read()).hexdigest(); assert r["today"]==datetime.datetime.now(ZoneInfo("Europe/Berlin")).date().isoformat(); assert r["timetable_sha256"]==H("ice-timetable.json"); assert d["network_sha256"]==H("ice-network.geojson"); assert r["sha256"]==H("ice-route-legs.json")'; then
+            echo 'Verified route snapshot already current; reuse for this deployment.'
+          else
+            python3 scripts/build_ice_routes.py
+          fi
           python3 -c 'import json,hashlib; p=open("ice-route-legs.json","rb").read(); s=json.load(open("ice-route-status.json")); t=open("ice-timetable.json","rb").read(); assert s["sha256"]==hashlib.sha256(p).hexdigest(); assert s["timetable_sha256"]==hashlib.sha256(t).hexdigest(); print("Route snapshot and timetable checksums verified")'
+      - name: Build and verify scheduled ICE motion profiles
+        run: |
+          python3 -m py_compile scripts/build_ice_motion.py
+          python3 scripts/build_ice_motion.py
+          node scripts/test_ice_physics.mjs
+          python3 -c 'import json,hashlib; s=json.load(open("ice-motion-status.json")); H=lambda p:hashlib.sha256(open(p,"rb").read()).hexdigest(); assert s["sha256"]==H("ice-motion.json"); assert s["timetable_sha256"]==H("ice-timetable.json"); assert s["routes_sha256"]==H("ice-route-legs.json"); print("Motion, route and timetable checksums verified")'
       - name: Preserve last verified timetable in repository
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add ice-timetable.json ice-timetable-status.json ice-route-legs.json ice-route-status.json
+          git add ice-timetable.json ice-timetable-status.json ice-route-legs.json ice-route-status.json ice-motion.json ice-motion-status.json
           if [ -s ice-infrastructure.json.gz ]; then git add ice-infrastructure.json.gz; fi
           if ! git diff --cached --quiet; then
-            git commit -m 'Refresh validated ICE timetable and route cache [skip ci]'
+            git commit -m 'Refresh validated ICE timetable, routes and motion [skip ci]'
             git push origin HEAD:main || echo '::warning::Timetable cache push unavailable; verified snapshot will still be deployed.'
           fi
       - name: Prepare static site
         run: |
           mkdir -p site
-          cp index.html ice-network.geojson ice-timetable.json ice-timetable-status.json ice-route-legs.json ice-route-status.json site/
+          cp index.html ice-network.geojson ice-timetable.json ice-timetable-status.json ice-route-legs.json ice-route-status.json ice-motion.json ice-motion-status.json ice-physics.mjs site/
           touch site/.nojekyll
           test -s site/index.html
       - uses: actions/upload-pages-artifact@v3
