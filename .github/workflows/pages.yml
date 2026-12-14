@@ -36,6 +36,10 @@ jobs:
           python3 -m py_compile scripts/build_ice_timetable.py
           python3 scripts/build_ice_timetable.py
           python3 -c 'import json,hashlib; p=open("ice-timetable.json","rb").read(); s=json.load(open("ice-timetable-status.json")); assert s["sha256"]==hashlib.sha256(p).hexdigest(); assert s["seven_day_coverage_passed"]; print("Snapshot checksum and coverage verified")'
+      - name: Enrich individual ICE train numbers from Swiss static timetable
+        run: |
+          python3 scripts/build_ice_numbers.py
+          python3 -c 'import json,hashlib; s=json.load(open("ice-number-status.json")); H=lambda p: hashlib.sha256(open(p,"rb").read()).hexdigest(); assert s["sha256"]==H("ice-numbers.json"); assert s["timetable_sha256"]==H("ice-timetable.json"); print("Number snapshot checksums verified")'
       - name: Build and verify ICE railway paths and speed limits
         run: |
           python3 -m py_compile scripts/build_ice_routes.py
@@ -57,7 +61,7 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add ice-timetable.json ice-timetable-status.json ice-route-legs.json ice-route-status.json ice-motion.json ice-motion-status.json
+          git add ice-timetable.json ice-timetable-status.json ice-route-legs.json ice-route-status.json ice-motion.json ice-motion-status.json ice-numbers.json ice-number-status.json
           if [ -s ice-infrastructure.json.gz ]; then git add ice-infrastructure.json.gz; fi
           if ! git diff --cached --quiet; then
             git commit -m 'Refresh validated ICE timetable, routes and motion [skip ci]'
@@ -66,7 +70,7 @@ jobs:
       - name: Prepare static site
         run: |
           mkdir -p site
-          cp index.html ice-network.geojson ice-timetable.json ice-timetable-status.json ice-route-legs.json ice-route-status.json ice-motion.json ice-motion-status.json ice-physics.mjs ice-trains.mjs ice-profile.mjs site/
+          cp index.html ice-network.geojson ice-timetable.json ice-timetable-status.json ice-route-legs.json ice-route-status.json ice-motion.json ice-motion-status.json ice-physics.mjs ice-trains.mjs ice-profile.mjs ice-numbers.json ice-number-status.json site/
           touch site/.nojekyll
           test -s site/index.html
       - uses: actions/upload-pages-artifact@v3
