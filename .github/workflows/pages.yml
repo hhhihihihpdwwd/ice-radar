@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '17 2 * * *' # UTC; 03:17 CET / 04:17 CEST
 permissions:
   contents: write
   actions: read
@@ -14,6 +16,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
@@ -28,10 +31,24 @@ jobs:
             git push origin HEAD:main || echo 'Cache push unavailable; geometry will still be deployed.'
           fi
           test -s ice-network.geojson
+      - name: Validate and refresh scheduled ICE journeys
+        run: |
+          python3 -m py_compile scripts/build_ice_timetable.py
+          python3 scripts/build_ice_timetable.py
+          python3 -c 'import json,hashlib; p=open("ice-timetable.json","rb").read(); s=json.load(open("ice-timetable-status.json")); assert s["sha256"]==hashlib.sha256(p).hexdigest(); assert s["seven_day_coverage_passed"]; print("Snapshot checksum and coverage verified")'
+      - name: Preserve last verified timetable in repository
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add ice-timetable.json ice-timetable-status.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Refresh validated ICE timetable [skip ci]'
+            git push origin HEAD:main || echo '::warning::Timetable cache push unavailable; verified snapshot will still be deployed.'
+          fi
       - name: Prepare static site
         run: |
           mkdir -p site
-          cp index.html ice-network.geojson site/
+          cp index.html ice-network.geojson ice-timetable.json ice-timetable-status.json site/
           touch site/.nojekyll
           test -s site/index.html
       - uses: actions/upload-pages-artifact@v3
