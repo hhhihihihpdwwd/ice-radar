@@ -68,10 +68,12 @@ jobs:
             git commit -m 'Refresh validated ICE timetable, routes and motion [skip ci]'
             git push origin HEAD:main || echo '::warning::Timetable cache push unavailable; verified snapshot will still be deployed.'
           fi
+      - name: Optional verified vehicle formation snapshot
+        run: node scripts/build_ice_fleet.mjs
       - name: Prepare static site
         run: |
           mkdir -p site
-          cp index.html ice-network.geojson ice-timetable.json ice-timetable-status.json ice-route-legs.json ice-route-status.json ice-motion.json ice-motion-status.json ice-physics.mjs ice-trains.mjs ice-profile.mjs ice-selection.mjs ice-numbers.json ice-number-status.json site/
+          cp index.html ice-network.geojson ice-timetable.json ice-timetable-status.json ice-route-legs.json ice-route-status.json ice-motion.json ice-motion-status.json ice-physics.mjs ice-trains.mjs ice-profile.mjs ice-selection.mjs ice-numbers.json ice-number-status.json ice-fleet.json site/
           touch site/.nojekyll
           test -s site/index.html
       - uses: actions/upload-pages-artifact@v3
