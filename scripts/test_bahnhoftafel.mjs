@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {matchDeparture,seriesFromFormation} from './build_ice_fleet.mjs';
+import {matchDeparture,seriesFromFormation,matchArchive} from './build_ice_fleet.mjs';
 const ms=Date.parse('2026-12-16T10:30:00+01:00');
 const p={stops:[{name:'Hamburg Hbf',departure:ms},{name:'Hannover Hbf'},{name:'München Hbf'}]};
 const d={train:{category:'ICE',number:'611'},station:{name:'Hamburg Hbf'},departure:{scheduled:'2026-12-16T09:30:00Z'},destination_scheduled:'München Hbf',via:{next:['Hannover Hbf']}};
@@ -15,3 +15,11 @@ assert.equal(seriesFromFormation({train:'ICE 611',groups:[{series:'401'},{series
 assert.equal(seriesFromFormation({train:'ICE 612',groups:[{series:'401'}]},'611'),null);
 assert.equal(seriesFromFormation({train:'ICE 611',groups:[{series:'ICE-L'},{series:'193'}]},'611'),'L');
 console.log('bahnhoftafel matching, timestamps, conflict rejection and fleet parser: passed');
+const archiveProfile={date:'2026-12-16',stops:[{name:'Hamburg Hbf',departure:ms},{name:'München Hbf',arrival:ms+3600000}]};
+const run={date:archiveProfile.date,train:{category:'ICE',number:'611'},origin:{name:'Hamburg Hbf'},destination:{name:'München Hbf'},departure:new Date(ms).toISOString(),arrival:new Date(ms+3600000).toISOString(),cancelled:'no',formation:[{series:'412.13'}]};
+assert.equal(matchArchive(archiveProfile,[run]).series,'412');
+assert.equal(matchArchive(archiveProfile,[{...run,formation:null}]).number,'ICE 611');
+assert.equal(matchArchive(archiveProfile,[run,{...run,train:{category:'ICE',number:'612'}}]),null);
+assert.equal(matchArchive(archiveProfile,[{...run,date:'2026-12-15'}]),null);
+assert.equal(matchArchive(archiveProfile,[{...run,arrival:new Date(ms+7200000).toISOString()}]),null);
+console.log('Archive matching and number-only fallback: passed');
