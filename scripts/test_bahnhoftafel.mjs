@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {matchDeparture,seriesFromFormation} from './build_ice_fleet.mjs';
+const ms=Date.parse('2026-12-16T10:30:00+01:00');
+const p={stops:[{name:'Hamburg Hbf',departure:ms},{name:'Hannover Hbf'},{name:'München Hbf'}]};
+const d={train:{category:'ICE',number:'611'},station:{name:'Hamburg Hbf'},departure:{scheduled:'2026-12-16T09:30:00Z'},destination_scheduled:'München Hbf',via:{next:['Hannover Hbf']}};
+assert.equal(matchDeparture(p,0,[d]),d);
+assert.equal(matchDeparture(p,0,[d,{...d,train:{category:'ICE',number:'612'}}]),null);
+assert.equal(matchDeparture(p,0,[{...d,station:{name:'Hamburg-Altona'}}]),null);
+assert.equal(matchDeparture(p,0,[{...d,departure:{scheduled:'2026-12-16T10:30:00Z'}}]),null);
+assert.equal(matchDeparture({...p,number:'ICE 612'},0,[d]),null);
+assert.equal(matchDeparture(p,0,[{...d,via:{next:['Bremen Hbf']}}]),null);
+assert.equal(matchDeparture(p,0,[{...d,cancelled:true}]),null);
+for(const [series,expected] of [['401','401'],['402','402'],['403','403'],['406','406'],['407','407'],['408','408'],['411','411'],['415','415'],['412','412'],['812','412'],['ICE-L','L']])assert.equal(seriesFromFormation({train:'ICE 611',groups:[{series,number:'611'}]},'611'),expected);
+assert.equal(seriesFromFormation({train:'ICE 611',groups:[{series:'401'},{series:'408'}]},'611'),null);
+assert.equal(seriesFromFormation({train:'ICE 612',groups:[{series:'401'}]},'611'),null);
+assert.equal(seriesFromFormation({train:'ICE 611',groups:[{series:'ICE-L'},{series:'193'}]},'611'),'L');
+console.log('bahnhoftafel matching, timestamps, conflict rejection and fleet parser: passed');
