@@ -101,24 +101,30 @@ export function formationSeries(data,number){
  return found.size===1?[...found][0]:null;
 }
 export function fleetFingerprint(p){return JSON.stringify(p.stops.map(s=>[s.id,s.name,s.departure,!!s.technical]));}
-let snapshot=null,loadedAt=0;
-async function getSnapshot(){
- if(!snapshot||Date.now()-loadedAt>120000){
+let snapshot=null,loadedAt=0,lastGood=null;
+export async function getFleetSnapshot(){
+ if(!snapshot||Date.now()-loadedAt>60000){
   loadedAt=Date.now();
   snapshot=(async()=>{
-   for(const url of ['https://raw.githubusercontent.com/hhhihihihpdwwd/ice-radar/main/ice-fleet.json','./ice-fleet.json']){
-    try{const r=await fetch(url,{cache:'no-cache',signal:AbortSignal.timeout(6000)});if(r.ok){const data=await r.json();if(data.schema_version===1)return data;}}catch{}
+   const base='hhhihihihpdwwd/ice-radar';
+   const urls=['https://raw.githubusercontent.com/'+base+'/main/ice-fleet.json?minute='+Math.floor(Date.now()/60000),'./ice-fleet.json?minute='+Math.floor(Date.now()/60000),'https://api.github.com/repos/'+base+'/contents/ice-fleet.json'];
+   for(const url of urls){
+    try{const r=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(6000),headers:url.includes('api.github.com')?{Accept:'application/vnd.github.raw+json'}:{}});if(!r.ok)continue;let d=await r.json();if(d.encoding==='base64'&&d.content){d=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(d.content),c=>c.charCodeAt(0))));}if(d.schema_version!==1||!d.assignments)continue;
+     if(!lastGood||Number(d.checkedAt||0)>=Number(lastGood.checkedAt||0))lastGood=d;
+     if(Object.keys(d.assignments).length&&Date.now()-Number(d.checkedAt)<3600000)return lastGood;
+    }catch{}
    }
-   return null;
+   return lastGood;
   })();
  }
  return snapshot;
 }
-export async function resolveFleet(p){
- const data=await getSnapshot(),r=data?.assignments?.[p.id],now=Date.now();
- if(!r||r.fingerprint!==fleetFingerprint(p)||!Number.isFinite(r.checkedAt)||now-r.checkedAt>4*3600000||r.checkedAt>now+60000||!Object.hasOwn(fleet,r.series)||!/^ICE [0-9]{1,5}$/.test(r.number)||r.source!=='bahnhoftafel.de · DB-Wagenreihung'||(p.number&&p.number!==r.number))return null;
- return r;
+export function verifiedFleet(data,id,fingerprint,number,now=Date.now()){
+ const r=data?.assignments?.[id];
+ if(!r||r.fingerprint!==fingerprint||!Number.isFinite(r.checkedAt)||now-r.checkedAt>4*3600000||r.checkedAt>now+60000||!/^ICE [0-9]{1,5}$/.test(r.number)||r.source!=='bahnhoftafel.de · DB-Wagenreihung'||(number&&number!==r.number))return null;
+ return {...r,series:Object.hasOwn(fleet,r.series)?r.series:null};
 }
+export async function resolveFleet(p){return verifiedFleet(await getFleetSnapshot(),p.id,fleetFingerprint(p),p.number);}
 const photos=new Map();
 export async function fleetPhoto(series){
  const f=fleet[series];if(!f?.file)return null;
