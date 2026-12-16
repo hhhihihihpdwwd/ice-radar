@@ -1,7 +1,7 @@
 // ICE Radar 0.7 — one WebGL symbol layer, background position calculations.
 import {createDayIndex,attachNumbers} from './ice-physics.mjs';
 import {journeyProfile,createProfilePanel} from './ice-profile.mjs';
-import {attachSelectedRoute} from './ice-selection.mjs';
+import {attachSelectedRoute,getFleetSnapshot,verifiedFleet,fleetFingerprint} from './ice-selection.mjs';
 const dateFormat=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit'});
 const hourFormat=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Berlin',hour:'2-digit',hourCycle:'h23'});
 const dayAt=ms=>{const p=Object.fromEntries(dateFormat.formatToParts(ms).map(x=>[x.type,x.value]));return p.year+'-'+p.month+'-'+p.day;};
@@ -18,8 +18,8 @@ export function frame(index,now){
   }
   return {active,positions};
 }
-export function featureCollection(positions){
-  return {type:'FeatureCollection',features:positions.map(p=>({type:'Feature',id:p.id,geometry:{type:'Point',coordinates:[p.lon,p.lat]},properties:{id:p.id,number:['trip_short_name','swiss_gtfs'].includes(p.numberSource)&&p.number?p.number:'',bearing:p.bearing??0,state:p.state,quality:p.quality,speed:Math.round(p.speedKmh),sprite:p.state==='station'?'minimal-stop':'minimal-moving'}}))};
+export function featureCollection(positions,identified=new Map()){
+  return {type:'FeatureCollection',features:positions.map(p=>({type:'Feature',id:p.id,geometry:{type:'Point',coordinates:[p.lon,p.lat]},properties:{id:p.id,identified:identified.get(p.id)?.series?1:0,number:identified.get(p.id)?.number||(['trip_short_name','swiss_gtfs'].includes(p.numberSource)&&p.number?p.number:''),bearing:p.bearing??0,state:p.state,quality:p.quality,speed:Math.round(p.speedKmh),sprite:p.state==='station'?'minimal-stop':'minimal-moving'}}))};
 }
 // Crisp 2D radar symbol: circle with a small north-facing directional tip.
 export function minimalSprite(stopped=false){
@@ -62,7 +62,7 @@ if(workerContext){
       if(type==='init'||type==='refresh'){await load();self.postMessage({type:'ready',status});return;}
       if(!['tick','profile'].includes(type)||!timetable)return;
       const day=dayAt(now);
-      if(day!==indexDay){index=createDayIndex(timetable,routes,motion,serviceDates(now));indexDay=day;validDay=timetable.trips.some(t=>t.days.includes(day));entryById=new Map(index.entries.map(e=>[e.trip.id+'@'+e.date,e]));}
+      if(day!==indexDay){index=createDayIndex(timetable,routes,motion,serviceDates(now));indexDay=day;validDay=timetable.trips.some(t=>t.days.includes(day));entryById=new Map(index.entries.map(e=>[e.trip.id+'@'+e.date,e]));self.postMessage({type:'fingerprints',entries:index.entries.map(e=>[e.trip.id+'@'+e.date,fleetFingerprint({stops:e.trip.stops.map(s=>({id:s[1],name:timetable.stops[s[1]]?.name||'Unbekannter Fahrplanpunkt',departure:e.origin+s[3]*1000,technical:String(s[4])==='1'&&String(s[5])==='1'}))})])});}
       const profile=selected?journeyProfile(entryById.get(selected),now,timetable,routes,motion):null;
       if(type==='profile'){self.postMessage({type:'profile',selected,profile});return;}
       const result=frame(index,now);
@@ -85,7 +85,8 @@ export function startTrainLayer(map,statusElement,{reduced=false}={}){
     'icon-rotate':['get','bearing'],'icon-rotation-alignment':'map','icon-pitch-alignment':'map',
     'icon-allow-overlap':true,'icon-ignore-placement':true,'icon-padding':0
   },paint:{'icon-opacity':.98}});
-  let selected=null;
+  map.addLayer({id:'ice-identified',type:'circle',source:'ice-trains',filter:['==',['get','identified'],1],paint:{'circle-radius':8,'circle-color':'#75d9ff','circle-opacity':.14,'circle-stroke-color':'#75d9ff','circle-stroke-width':1.2}},'ice-trains');
+  let selected=null, fingerprints=new Map(),fleetData=null,lastFleetFetch=0;
   const journey=attachSelectedRoute(map);
   function closeProfile(){selected=null;panel.hide();journey.clear();map.setFilter('ice-selection',['==',['get','id'],'']);}
   const panel=createProfilePanel(closeProfile,p=>journey.fit(p));
@@ -124,15 +125,18 @@ export function startTrainLayer(map,statusElement,{reduced=false}={}){
   worker.onmessage=e=>{
     const m=e.data;if(closed)return;
     if(m.type==='ready'){available=true;refreshing=false;pending=false;refreshDay=Number(hourFormat.format(Date.now()))>=5?dayAt(Date.now()):null;setStatus('Fahrplansimulation','ready',details());schedule(0);return;}
+    if(m.type==='fingerprints'){fingerprints=new Map(m.entries);return;}
     if(m.type==='error'){failed(m.message,m.retained);return;}
     if(m.type==='profile'){if(selected&&m.selected===selected)showProfile(m.profile);return;}
     if(m.type!=='frame'||m.request!==seq)return;
     pending=false;lastDay=m.day;lastFrame=m;
     if(document.hidden)return;
-    map.getSource('ice-trains')?.setData(featureCollection(m.positions));
+    if(Date.now()-lastFleetFetch>60000){lastFleetFetch=Date.now();getFleetSnapshot().then(d=>{fleetData=d;});}
+    const identified=new Map();for(const p of m.positions){const r=verifiedFleet(fleetData,p.id,fingerprints.get(p.id),p.number);if(r)identified.set(p.id,r);}
+    map.getSource('ice-trains')?.setData(featureCollection(m.positions,identified));
     if(selected&&m.selected===selected)showProfile(m.profile);
-    const label=m.validDay?m.positions.length+' ICE · Simulation':'Fahrplan nicht aktuell';
-    setStatus(label,m.validDay?'ready':'warning',details()+' '+m.positions.length+' von '+m.active+' gerade planmäßig aktiven Fahrten darstellbar.');
+    const label=m.validDay?m.positions.length+' ICE · '+[...identified.values()].filter(r=>r.series).length+' mit Baureihe':'Fahrplan nicht aktuell';
+    setStatus(label,m.validDay?'ready':'warning',details()+' '+m.positions.length+' von '+m.active+' gerade planmäßig aktiven Fahrten darstellbar. Blau umrandete Züge haben eine bestätigte Baureihe.');
     // One update in flight; no animation loop, no work in background tabs.
     const delay=reduced?1500:map.isMoving()?1000:map.getZoom()>=11?250:1000;
     schedule(delay);
