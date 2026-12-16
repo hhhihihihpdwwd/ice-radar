@@ -71,15 +71,15 @@ export function createCabGauge(){
  return {svg,set(speed){const valid=Number.isFinite(speed)&&speed>=0;needle.style.display=valid?'':'none';if(valid)needle.setAttribute('transform','rotate('+(-135+270*Math.min(speed,350)/350)+' 100 100)');value.textContent=valid?Math.round(speed):'–';svg.setAttribute('aria-label',valid?'Berechnete Geschwindigkeit '+Math.round(speed)+' Kilometer pro Stunde':'Geschwindigkeit nicht verfügbar');}};
 }
 export const fleet={
- '401':{name:'ICE 1',series:'401',file:'ICE 1.jpg'},
+ '401':{name:'ICE 1',series:'401',file:'DB ICE 1 München Hauptbahnhof 2015 01.jpg'},
  '402':{name:'ICE 2',series:'402',file:'ICE 2 Wuppertal in Calberlah.jpg'},
  '403':{name:'ICE 3',series:'403',file:'L06 598 Bf Pratau, 403 xxx.jpg'},
  '406':{name:'ICE 3M',series:'406',file:'DBAG ICE 3M Tz 4606 Amsterdam Centraal.jpg'},
  '407':{name:'ICE 3 · Velaro D',series:'407',file:'ICE Velaro D Köln Hauptbahnhof 2015-12-17-03.JPG'},
  '408':{name:'ICE 3neo',series:'408',file:'ICE 3neo, Hannover Hbf.jpg'},
- '411':{name:'ICE T',series:'411',file:'ICE-T Neigung.jpg'},
+ '411':{name:'ICE T',series:'411',file:'ICE T, Hannover Hbf.jpg'},
  '415':{name:'ICE T',series:'415',file:'Bornheim ICE-T 415 023 Hansestadt Greifswald (36117572072).jpg'},
- '412':{name:'ICE 4',series:'412',file:'ICE 4.jpg'},
+ '412':{name:'ICE 4',series:'412',file:'ICE 4 Bundesrepublik Deutschland 9457 Frankfurt Hauptbahnhof DB Class 412.jpg'},
  'L':{name:'ICE L',series:'Talgo 230',file:'ICE-L (Talgo 230) on Geislinger Steige, Germany, 10-11-2023.jpg'}
 };
 export function formationSeries(data,number){
