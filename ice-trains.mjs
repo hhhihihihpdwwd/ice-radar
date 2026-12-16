@@ -1,6 +1,7 @@
 // ICE Radar 0.7 — one WebGL symbol layer, background position calculations.
 import {createDayIndex,attachNumbers} from './ice-physics.mjs';
 import {journeyProfile,createProfilePanel} from './ice-profile.mjs';
+import {attachSelectedRoute} from './ice-selection.mjs';
 const dateFormat=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit'});
 const hourFormat=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Berlin',hour:'2-digit',hourCycle:'h23'});
 const dayAt=ms=>{const p=Object.fromEntries(dateFormat.formatToParts(ms).map(x=>[x.type,x.value]));return p.year+'-'+p.month+'-'+p.day;};
@@ -85,8 +86,10 @@ export function startTrainLayer(map,statusElement,{reduced=false}={}){
     'icon-allow-overlap':true,'icon-ignore-placement':true,'icon-padding':0
   },paint:{'icon-opacity':.98}});
   let selected=null;
-  function closeProfile(){selected=null;panel.hide();map.setFilter('ice-selection',['==',['get','id'],'']);}
-  const panel=createProfilePanel(closeProfile);
+  const journey=attachSelectedRoute(map);
+  function closeProfile(){selected=null;panel.hide();journey.clear();map.setFilter('ice-selection',['==',['get','id'],'']);}
+  const panel=createProfilePanel(closeProfile,p=>journey.fit(p));
+  function showProfile(p){panel.render(p);journey.update(p);}
   const escape=e=>{if(e.key==='Escape'&&selected)closeProfile();};
   document.addEventListener('keydown',escape);
   map.on('mouseenter','ice-trains',()=>{map.getCanvas().style.cursor='pointer';});
@@ -95,7 +98,7 @@ export function startTrainLayer(map,statusElement,{reduced=false}={}){
     const feature=e.features?.[0];if(!feature||!available)return;
     const id=feature.properties.id;
     if(id===selected){closeProfile();return;}
-    selected=id;panel.showLoading();map.setFilter('ice-selection',['==',['get','id'],id]);
+    selected=id;journey.clear();panel.showLoading();map.setFilter('ice-selection',['==',['get','id'],id]);
     worker.postMessage({type:'profile',selected,now:Date.now()});
   });
   let worker,available=false,pending=false,refreshing=false,timer=null,seq=0,lastDay=null,refreshDay=null,lastFrame=null,closed=false;
@@ -122,12 +125,12 @@ export function startTrainLayer(map,statusElement,{reduced=false}={}){
     const m=e.data;if(closed)return;
     if(m.type==='ready'){available=true;refreshing=false;pending=false;refreshDay=Number(hourFormat.format(Date.now()))>=5?dayAt(Date.now()):null;setStatus('Fahrplansimulation','ready',details());schedule(0);return;}
     if(m.type==='error'){failed(m.message,m.retained);return;}
-    if(m.type==='profile'){if(selected&&m.selected===selected)panel.render(m.profile);return;}
+    if(m.type==='profile'){if(selected&&m.selected===selected)showProfile(m.profile);return;}
     if(m.type!=='frame'||m.request!==seq)return;
     pending=false;lastDay=m.day;lastFrame=m;
     if(document.hidden)return;
     map.getSource('ice-trains')?.setData(featureCollection(m.positions));
-    if(selected&&m.selected===selected)panel.render(m.profile);
+    if(selected&&m.selected===selected)showProfile(m.profile);
     const label=m.validDay?m.positions.length+' ICE · Simulation':'Fahrplan nicht aktuell';
     setStatus(label,m.validDay?'ready':'warning',details()+' '+m.positions.length+' von '+m.active+' gerade planmäßig aktiven Fahrten darstellbar.');
     // One update in flight; no animation loop, no work in background tabs.
