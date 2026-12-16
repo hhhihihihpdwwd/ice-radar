@@ -1,6 +1,12 @@
 name: Refresh ICE vehicle types
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/build_ice_fleet.mjs'
+      - 'scripts/test_bahnhoftafel.mjs'
+      - '.github/workflows/ice-fleet.yml'
   schedule:
     - cron: '13,43 * * * *'
 permissions:
