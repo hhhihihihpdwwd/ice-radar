@@ -68,8 +68,8 @@ jobs:
             git commit -m 'Refresh validated ICE timetable, routes and motion [skip ci]'
             git push origin HEAD:main || echo '::warning::Timetable cache push unavailable; verified snapshot will still be deployed.'
           fi
-      - name: Optional verified vehicle formation snapshot
-        run: node scripts/build_ice_fleet.mjs
+      - name: Ensure optional vehicle cache exists
+        run: test -s ice-fleet.json || printf '%s' '{"schema_version":1,"assignments":{}}' > ice-fleet.json
       - name: Prepare static site
         run: |
           mkdir -p site
