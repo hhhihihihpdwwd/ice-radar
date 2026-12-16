@@ -74,7 +74,7 @@ export const fleet={
  '401':{name:'ICE 1',series:'401',file:'ICE 1.jpg'},
  '402':{name:'ICE 2',series:'402',file:'ICE 2 Wuppertal in Calberlah.jpg'},
  '403':{name:'ICE 3',series:'403',file:'L06 598 Bf Pratau, 403 xxx.jpg'},
- '406':{name:'ICE 3M',series:'406',file:null},
+ '406':{name:'ICE 3M',series:'406',file:'DBAG ICE 3M Tz 4606 Amsterdam Centraal.jpg'},
  '407':{name:'ICE 3 · Velaro D',series:'407',file:'ICE Velaro D Köln Hauptbahnhof 2015-12-17-03.JPG'},
  '408':{name:'ICE 3neo',series:'408',file:'ICE 3neo in Pasing 2.jpg'},
  '411':{name:'ICE T',series:'411',file:'ICE-T Neigung.jpg'},
@@ -88,8 +88,7 @@ export function formationSeries(data,number){
  const codes='401|402|403|406|407|408|411|415|412|812';
  const norm=s=>s==='812'?'412':s;
  for(const g of groups){
-  if(g.transport?.category&&g.transport.category!=='ICE')continue;
-  if(g.transport?.number!=null&&String(g.transport.number)!==String(number))continue;
+  if(g.transport?.category!=='ICE'||String(g.transport?.number)!==String(number))continue;
   for(const v of g.vehicles||[]){
    const ct=String(v.type?.constructionType||'').toUpperCase();
    const m=ct.match(new RegExp('^I('+codes+')\\d$'))||ct.match(new RegExp('^I\\d('+codes+')$'));
