@@ -76,11 +76,11 @@ export const fleet={
  '403':{name:'ICE 3',series:'403',file:'L06 598 Bf Pratau, 403 xxx.jpg'},
  '406':{name:'ICE 3M',series:'406',file:'DBAG ICE 3M Tz 4606 Amsterdam Centraal.jpg'},
  '407':{name:'ICE 3 · Velaro D',series:'407',file:'ICE Velaro D Köln Hauptbahnhof 2015-12-17-03.JPG'},
- '408':{name:'ICE 3neo',series:'408',file:'ICE 3neo in Pasing 2.jpg'},
+ '408':{name:'ICE 3neo',series:'408',file:'ICE 3neo, Hannover Hbf.jpg'},
  '411':{name:'ICE T',series:'411',file:'ICE-T Neigung.jpg'},
- '415':{name:'ICE T',series:'415',file:'LR25 Vereinigung ICE T.jpg'},
+ '415':{name:'ICE T',series:'415',file:'Bornheim ICE-T 415 023 Hansestadt Greifswald (36117572072).jpg'},
  '412':{name:'ICE 4',series:'412',file:'ICE 4.jpg'},
- 'L':{name:'ICE L',series:'Talgo 230',file:'ICE L in Westerland.jpg'}
+ 'L':{name:'ICE L',series:'Talgo 230',file:'ICE-L (Talgo 230) on Geislinger Steige, Germany, 10-11-2023.jpg'}
 };
 export function formationSeries(data,number){
  const groups=Array.isArray(data?.groups)?data.groups:[];
@@ -100,50 +100,24 @@ export function formationSeries(data,number){
  }
  return found.size===1?[...found][0]:null;
 }
-const localFmt=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
-const local=ms=>localFmt.format(new Date(ms)).replace(' ','T');
-const norm=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
-const hosts=['https://www.bahn.de/web/api/','https://int.bahn.de/web/api/'];
-async function get(path,params){
- for(const host of hosts){try{const r=await fetch(host+path+'?'+new URLSearchParams(params),{signal:AbortSignal.timeout(6500),headers:{Accept:'application/json','Accept-Language':'de-DE,de;q=0.9'}});if(r.ok)return await r.json();if([401,403,429].includes(r.status))return null;}catch{}}
- return null;
-}
-const requests=new Map();
-export async function lookupFleet(p,{now=Date.now(),fetchJson=get}={}){
- const candidates=p.stops.filter((s,i)=>!s.technical&&i<p.stops.length-1&&Math.abs(s.departure-now)<3*3600000).sort((a,b)=>Math.abs(a.departure-now)-Math.abs(b.departure-now)).slice(0,2);
- for(const stop of candidates){
-  const raw=await fetchJson('reiseloesung/orte',{suchbegriff:stop.name,typ:'ALL',limit:'10'});
-  const locations=Array.isArray(raw)?raw:raw?.locations||raw?.orte||[];
-  const loc=locations.find(x=>norm(x.name)===norm(stop.name)&&x.id&&/^\d{7}$/.test(String(x.extId||x.evaNumber||'')));
-  if(!loc)continue;
-  const eva=String(loc.extId||loc.evaNumber),at=local(stop.departure-4*60000);
-  const known=p.number?.match(/^ICE (\d{1,5})$/)?.[1];
-  let number=known;
-  if(!number){
-   const b=await fetchJson('reiseloesung/abfahrten',{datum:at.slice(0,10),zeit:at.slice(11),ortExtId:eva,ortId:loc.id,mitVias:'true',maxVias:'8','verkehrsmittel[]':'ICE'});
-   const last=norm(p.stops.at(-1).name),i=p.stops.indexOf(stop),later=new Set(p.stops.slice(i+1).filter(x=>!x.technical).map(x=>norm(x.name)));
-   const exact=(b?.entries||[]).filter(x=>String(x.zeit||'').slice(0,16)===local(stop.departure).slice(0,16)&&norm(x.terminus)===last&&Array.isArray(x.ueber)&&x.ueber.some(v=>later.has(norm(v)))&&/^ICE \d{1,5}$/.test(x.verkehrmittel?.mittelText||''));
-   const ns=[...new Set(exact.map(x=>x.verkehrmittel.mittelText.slice(4)))];if(ns.length!==1)continue;number=ns[0];
-  }
-  const f=await fetchJson('reisebegleitung/wagenreihung/vehicle-sequence',{administrationId:'80',category:'ICE',date:p.date,evaNumber:eva,number,time:new Date(stop.departure).toISOString()});
-  const series=formationSeries(f,number);if(series)return {series,number:'ICE '+number,source:'DB-Wagenreihung',station:stop.name};
- }
- return null;
-}
 export function fleetFingerprint(p){return JSON.stringify(p.stops.map(s=>[s.id,s.name,s.departure,!!s.technical]));}
-let snapshot;
-async function cachedFleet(p){
- try{
-  snapshot??=fetch(new URL('./ice-fleet.json',import.meta.url),{signal:AbortSignal.timeout(3000)}).then(r=>r.ok?r.json():null).catch(()=>null);
-  const data=await snapshot,r=data?.assignments?.[p.id];
-  if(data?.schema_version!==1||!r||r.fingerprint!==fleetFingerprint(p)||Date.now()-r.checkedAt>8*3600000||r.checkedAt>Date.now()+60000||!Object.hasOwn(fleet,r.series)||!/^ICE [0-9]{1,5}$/.test(r.number)||r.source!=='DB-Wagenreihung'||(p.number&&p.number!==r.number))return null;
-  return r;
- }catch{return null;}
+let snapshot=null,loadedAt=0;
+async function getSnapshot(){
+ if(!snapshot||Date.now()-loadedAt>120000){
+  loadedAt=Date.now();
+  snapshot=(async()=>{
+   for(const url of ['https://raw.githubusercontent.com/hhhihihihpdwwd/ice-radar/main/ice-fleet.json','./ice-fleet.json']){
+    try{const r=await fetch(url,{cache:'no-cache',signal:AbortSignal.timeout(6000)});if(r.ok){const data=await r.json();if(data.schema_version===1)return data;}}catch{}
+   }
+   return null;
+  })();
+ }
+ return snapshot;
 }
-export function resolveFleet(p){
- const prev=requests.get(p.id);
- if(!prev||Date.now()-prev.at>300000){const task=(async()=>await cachedFleet(p)||await lookupFleet(p))().catch(()=>null);requests.set(p.id,{task,at:Date.now()});if(requests.size>40)requests.delete(requests.keys().next().value);}
- return requests.get(p.id).task;
+export async function resolveFleet(p){
+ const data=await getSnapshot(),r=data?.assignments?.[p.id],now=Date.now();
+ if(!r||r.fingerprint!==fleetFingerprint(p)||!Number.isFinite(r.checkedAt)||now-r.checkedAt>4*3600000||r.checkedAt>now+60000||!Object.hasOwn(fleet,r.series)||!/^ICE [0-9]{1,5}$/.test(r.number)||r.source!=='bahnhoftafel.de · DB-Wagenreihung'||(p.number&&p.number!==r.number))return null;
+ return r;
 }
 const photos=new Map();
 export async function fleetPhoto(series){
